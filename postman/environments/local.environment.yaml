@@ -1,0 +1,22 @@
+name: 'Local WhatsApp Bot API'
+values:
+  - key: baseUrl
+    value: 'http://127.0.0.1:3001'
+    enabled: true
+    type: default
+  - key: adminApiKey
+    value: 'wabot_admin_dev_change_me'
+    enabled: true
+    type: secret
+  - key: projectSlug
+    value: 'mi-negocio'
+    enabled: true
+    type: default
+  - key: projectApiKey
+    value: ''
+    enabled: true
+    type: secret
+  - key: testPhone
+    value: '9981234567'
+    enabled: true
+    type: default

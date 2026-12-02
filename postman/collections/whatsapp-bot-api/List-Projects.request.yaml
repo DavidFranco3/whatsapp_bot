@@ -1,0 +1,26 @@
+$kind: http-request
+name: 'List Projects and Capture API Key'
+order: 2000
+url: '{{baseUrl}}/api/v1/projects?revealKeys=true'
+method: GET
+queryParams:
+  - key: revealKeys
+    value: 'true'
+headers:
+  - key: X-Admin-Key
+    value: '{{adminApiKey}}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('HTTP 200 OK', () => {
+        pm.response.to.have.status(200);
+      });
+      pm.test('Lista proyectos registrados y guarda API Key', () => {
+        const body = pm.response.json();
+        pm.expect(body.success).to.eql(true);
+        const target = body.projects.find((p) => p.slug === pm.environment.get('projectSlug')) || body.projects[0];
+        pm.expect(target, 'Proyecto objetivo debe existir').to.be.an('object');
+        pm.expect(target.apiKey).to.be.a('string').and.not.be.empty;
+        pm.environment.set('projectApiKey', target.apiKey);
+      });

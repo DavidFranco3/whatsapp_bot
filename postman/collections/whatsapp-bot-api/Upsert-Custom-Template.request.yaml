@@ -1,0 +1,39 @@
+$kind: http-request
+name: 'Upsert Custom Project Template'
+order: 3000
+url: '{{baseUrl}}/api/v1/projects/{{projectSlug}}/templates/aviso_personalizado_postman'
+method: PUT
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: X-API-Key
+    value: '{{projectApiKey}}'
+body:
+  type: json
+  content: |-
+    {
+      "name": "Aviso Personalizado Postman",
+      "category": "general",
+      "description": "Plantilla creada y validada desde la colección Postman",
+      "body": "Hola *{{nombre}}*, tu pedido *{{folio}}* por {{currency total}} está listo en {{project.branding.companyName}}.",
+      "requiredVariables": ["nombre", "folio", "total"],
+      "sampleData": {
+        "nombre": "Ana Torres",
+        "folio": "PED-901",
+        "total": 1499.5
+      }
+    }
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('HTTP 200 OK al guardar plantilla', () => {
+        pm.response.to.have.status(200);
+      });
+      pm.test('Detecta variables dinámicas automáticamente', () => {
+        const body = pm.response.json();
+        pm.expect(body.success).to.eql(true);
+        pm.expect(body.template.slug).to.eql('aviso_personalizado_postman');
+        pm.expect(body.template.detectedVariables).to.include('nombre');
+        pm.expect(body.template.detectedVariables).to.include('total');
+      });

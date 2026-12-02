@@ -1,0 +1,30 @@
+{
+  "name": "whatsapp-bot-api",
+  "version": "1.0.0",
+  "description": "API centralizada multi-proyecto de WhatsApp con whatsapp-web.js y plantillas personalizables por proyecto y tenant",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "dev:mock": "WHATSAPP_TRANSPORT=mock node --watch src/server.js",
+    "test": "node --test test/*.test.js",
+    "lint:postman": "postman collection lint postman/collections/whatsapp-bot-api && postman environment lint postman/environments/local.environment.yaml"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@scalar/express-api-reference": "^0.10.45",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "handlebars": "^4.7.8",
+    "helmet": "^8.0.0",
+    "js-yaml": "^5.5.0",
+    "qrcode": "^1.5.4",
+    "swagger-ui-express": "^5.0.1",
+    "whatsapp-web.js": "^1.34.8",
+    "zod": "^3.24.2"
+  }
+}

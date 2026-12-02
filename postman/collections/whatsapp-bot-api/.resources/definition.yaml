@@ -1,0 +1,8 @@
+$kind: collection
+name: 'WhatsApp Bot Multi-Project API'
+description: 'Colección verificable de la API multi-proyecto con whatsapp-web.js y plantillas personalizables por proyecto y tenant.'
+variables:
+  - key: baseUrl
+    value: 'http://127.0.0.1:3001'
+  - key: projectSlug
+    value: 'mi-negocio'

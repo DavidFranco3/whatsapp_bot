@@ -1,0 +1,16 @@
+services:
+  whatsapp-bot-api:
+    build: .
+    container_name: whatsapp-bot-api
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3001}:3001"
+    env_file:
+      - .env
+    environment:
+      - CHROME_EXECUTABLE_PATH=/usr/bin/chromium
+      - DATA_DIR=/app/data
+    volumes:
+      - ./data:/app/data
+    shm_size: "1gb"
+    mem_limit: 1536m

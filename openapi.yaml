@@ -1,0 +1,1472 @@
+openapi: 3.0.3
+info:
+  title: WhatsApp Bot Multi-Project API
+  version: 1.1.0
+  description: >
+    API centralizada gratuita basada en **whatsapp-web.js** para envío de mensajes de WhatsApp,
+    adjuntos (PDF, XML, imágenes en Base64 o URL), adjuntos fijos por plantilla, envíos programados (`sendAt`),
+    horario laboral automático, cola persistente en disco, palomitas reales (`message_ack`), grupos (`@g.us`),
+    respuestas automáticas, lista de exclusión (opt-out), métricas y webhooks firmados con **HMAC-SHA256**.
+
+    ### Autenticación
+    - **`X-API-Key`**: clave única de cada proyecto (se obtiene en `/panel` → **Negocios**). Identifica automáticamente el proyecto llamador y restringe el acceso únicamente a sus plantillas, logs y envíos.
+    - **`X-Admin-Key`**: clave administrativa definida en `.env` (`ADMIN_API_KEY`) para gestionar sesiones QR, crear proyectos, reglas automáticas o cualquier plantilla.
+
+    ### Verificación de Webhooks (HMAC-SHA256)
+    Cada webhook incluye los encabezados `X-Webhook-Event`, `X-Webhook-Timestamp` y `X-Webhook-Signature: sha256=<hmac>`.
+    El HMAC se calcula con `HMAC_SHA256("${timestamp}.${rawBody}", project.webhookSecret)`.
+
+    ### Resolución de plantillas en cascada
+    Al enviar con `template`, el motor busca en este orden:
+    1. `(proyecto, tenantId, slug)` — versión personalizada para un inquilino/sucursal específica.
+    2. `(proyecto, null, slug)` — versión personalizada del proyecto.
+    3. `(_global, null, slug)` — plantilla base compartida.
+
+    ### Normalización de teléfonos (México y resto del mundo)
+    Los teléfonos de 10 dígitos en proyectos con `defaultCountryCode: "52"` se resuelven automáticamente contra WhatsApp (`521XXXXXXXXXX@c.us` / `52XXXXXXXXXX@c.us`). También se aceptan números internacionales con código de país o IDs de grupo (`@g.us`).
+servers:
+  - url: http://localhost:3001
+    description: Servidor actual
+tags:
+  - name: Health
+    description: Estado general del servicio
+  - name: Messages
+    description: Envío de mensajes individuales, con plantillas, adjuntos PDF/XML y lotes masivos
+  - name: Templates
+    description: Plantillas personalizables por proyecto y tenant con vista previa en vivo
+  - name: Projects
+    description: Registro multi-proyecto, branding heredable y claves X-API-Key
+  - name: Sessions
+    description: Vinculación de líneas de WhatsApp (QR, estado, grupos @g.us, cupo diario y reinicio)
+  - name: Automation
+    description: Lista de exclusión (opt-out), respuestas automáticas y métricas
+components:
+  securitySchemes:
+    ProjectApiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Clave única del proyecto. Identifica automáticamente el proyecto en /messages y /templates.
+    AdminApiKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+      description: Clave administrativa global para gestionar sesiones, proyectos y cualquier plantilla.
+  responses:
+    UnauthorizedError:
+      description: Falta clave válida en X-API-Key o X-Admin-Key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: Autenticación requerida. Envía X-API-Key (clave del proyecto) o X-Admin-Key.
+            code: UNAUTHORIZED
+    ValidationError:
+      description: Datos de entrada inválidos o faltan variables requeridas en la plantilla
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: "Faltan variables requeridas para la plantilla 'factura_cfdi': uuid, total"
+            code: MISSING_TEMPLATE_VARIABLES
+            details:
+              missingVariables: [uuid, total]
+    NotConnectedError:
+      description: La sesión de WhatsApp no está conectada (requiere escanear QR)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: "La sesión de WhatsApp 'default' no está conectada (estado: qr)."
+            code: WHATSAPP_NOT_CONNECTED
+    RateLimitError:
+      description: Se superó el límite de mensajes por minuto del proyecto
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            error: "Límite de velocidad excedido para el proyecto 'mi-negocio' (30 mensajes/minuto)."
+            code: RATE_LIMIT_EXCEEDED
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [success, error]
+      properties:
+        success:
+          type: boolean
+          example: false
+        error:
+          type: string
+        code:
+          type: string
+        details:
+          type: object
+          nullable: true
+    Branding:
+      type: object
+      properties:
+        companyName:
+          type: string
+          example: Mi Negocio
+        signature:
+          type: string
+          example: Equipo de Atención a Clientes
+        footer:
+          type: string
+          example: Este mensaje fue enviado automáticamente.
+        website:
+          type: string
+          example: https://ejemplo.com
+        supportPhone:
+          type: string
+          example: "5215551234567"
+    Project:
+      type: object
+      required: [slug, name, sessionId, defaultCountryCode, active]
+      properties:
+        slug:
+          type: string
+          example: mi-negocio
+        name:
+          type: string
+          example: Mi Negocio
+        description:
+          type: string
+        sessionId:
+          type: string
+          example: default
+        defaultCountryCode:
+          type: string
+          example: "52"
+        active:
+          type: boolean
+        apiKeyMasked:
+          type: string
+          example: wproj_tpvs...9f2a
+        branding:
+          $ref: '#/components/schemas/Branding'
+        rateLimitPerMinute:
+          type: integer
+          example: 30
+        webhookUrl:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ProjectInput:
+      type: object
+      required: [slug, name]
+      properties:
+        slug:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{1,63}$'
+          example: mi-proyecto
+        name:
+          type: string
+          example: Mi Proyecto ERP
+        description:
+          type: string
+          example: Facturación y cobranza automática
+        sessionId:
+          type: string
+          default: default
+        defaultCountryCode:
+          type: string
+          default: "52"
+        defaultAttachments:
+          type: array
+          description: Archivos fijos que se adjuntan automáticamente cada vez que se envía esta plantilla
+          items:
+            $ref: '#/components/schemas/MediaAttachment'
+        active:
+          type: boolean
+          default: true
+        branding:
+          $ref: '#/components/schemas/Branding'
+        rateLimitPerMinute:
+          type: integer
+          default: 30
+        webhookUrl:
+          type: string
+          nullable: true
+    Template:
+      type: object
+      required: [projectId, slug, name, body, active]
+      properties:
+        id:
+          type: string
+          example: mi-negocio::default::recordatorio_pago
+        projectId:
+          type: string
+          example: mi-negocio
+        tenantId:
+          type: string
+          nullable: true
+          example: null
+        slug:
+          type: string
+          example: recordatorio
+        name:
+          type: string
+          example: Recordatorio de Pago
+        description:
+          type: string
+        category:
+          type: string
+          example: cobranza
+        body:
+          type: string
+          example: "Hola *{{cliente.nombre}}*, su fecha de corte es el día *{{cliente.dia_corte}}*."
+        requiredVariables:
+          type: array
+          items:
+            type: string
+        sampleData:
+          type: object
+        active:
+          type: boolean
+        resolvedScope:
+          type: string
+          example: project
+        inheritedFrom:
+          type: string
+          nullable: true
+        detectedVariables:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TemplateInput:
+      type: object
+      required: [name, body]
+      properties:
+        slug:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9_-]{1,63}$'
+          example: recordatorio_pago
+        name:
+          type: string
+          example: Recordatorio de Pago
+        description:
+          type: string
+          example: Se envía 3 días antes de la fecha de vencimiento
+        category:
+          type: string
+          default: general
+          example: cobranza
+        tenantId:
+          type: string
+          nullable: true
+          description: Opcional. Si se indica, personaliza la plantilla solo para ese tenant/sucursal.
+        body:
+          type: string
+          example: "Hola *{{nombre}}*, tienes un saldo pendiente de {{currency monto}} en {{project.branding.companyName}}."
+        requiredVariables:
+          type: array
+          items:
+            type: string
+          example: [nombre, monto]
+        sampleData:
+          type: object
+          example:
+            nombre: Carlos Ramírez
+            monto: 1250
+        defaultAttachments:
+          type: array
+          description: Archivos fijos que se adjuntan automáticamente cada vez que se envía esta plantilla
+          items:
+            $ref: '#/components/schemas/MediaAttachment'
+        active:
+          type: boolean
+          default: true
+    MediaAttachment:
+      type: object
+      description: Adjunto vía URL pública o contenido en Base64 (ideal para PDF/XML de CFDI o estados de cuenta).
+      properties:
+        url:
+          type: string
+          format: uri
+          example: https://mi-sistema.mx/facturas/F-1042.pdf
+        base64:
+          type: string
+          description: Archivo codificado en Base64 (acepta con o sin prefijo data:<mime>;base64,)
+        mimetype:
+          type: string
+          example: application/pdf
+        filename:
+          type: string
+          example: factura-F1042.pdf
+        caption:
+          type: string
+    SendMessageRequest:
+      type: object
+      required: [to]
+      properties:
+        to:
+          type: string
+          description: Teléfono destino (10 dígitos MX, internacional con código de país o chatId @c.us / @g.us)
+          example: "9981234567"
+        project:
+          type: string
+          description: Slug del proyecto (opcional si autenticas con X-API-Key del proyecto; obligatorio con X-Admin-Key)
+          example: mi-negocio
+        tenantId:
+          type: string
+          nullable: true
+          description: Identificador opcional de tenant para usar una plantilla personalizada de esa empresa/sucursal
+        template:
+          type: string
+          nullable: true
+          description: Slug de la plantilla a renderizar
+          example: ticket_compra
+        variables:
+          type: object
+          description: Variables dinámicas para rellenar la plantilla
+          example:
+            sucursal: Sucursal Centro
+            cliente: Ana Torres
+            folio: TKT-004821
+            fecha: "02/12/2026 11:15"
+            total: 489.0
+            url_facturacion: https://ejemplo.com/facturar/TKT-004821
+        message:
+          type: string
+          nullable: true
+          description: Texto libre directo (obligatorio si no se especifica template)
+        media:
+          $ref: '#/components/schemas/MediaAttachment'
+        attachments:
+          type: array
+          description: Múltiples archivos adjuntos (por ejemplo PDF + XML de una factura CFDI)
+          items:
+            $ref: '#/components/schemas/MediaAttachment'
+        sessionId:
+          type: string
+          nullable: true
+          description: Sesión específica de WhatsApp (por defecto usa la configurada en el proyecto)
+        async:
+          type: boolean
+          default: false
+          description: Si es true devuelve 202 Accepted inmediatamente y procesa el envío en segundo plano
+        sendAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: Fecha y hora ISO 8601 futura para programar el envío automáticamente
+          example: "2026-12-03T09:00:00-06:00"
+        ignoreBusinessHours:
+          type: boolean
+          default: false
+          description: Si es true ignora la ventana de horario laboral del proyecto (útil para códigos 2FA urgentes)
+        skipOptOutCheck:
+          type: boolean
+          default: false
+          description: Si es true omite la verificación de lista de exclusión (solo mensajes transaccionales obligatorios)
+        idempotencyKey:
+          type: string
+          nullable: true
+          description: Clave única para evitar envíos duplicados ante reintentos (ej. cfdi-UUID)
+        metadata:
+          type: object
+          description: Metadatos libres guardados en el historial de envío (ej. client_id, factura_id)
+    SendMessageResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        jobId:
+          type: string
+          example: msg_9f1a2b3c4d5e6f70
+        status:
+          type: string
+          example: sent
+        messageId:
+          type: string
+          example: true_5219981234567@c.us_3EB0A12C45
+        projectId:
+          type: string
+          example: mi-negocio
+        to:
+          type: string
+          example: "9981234567"
+        normalizedTo:
+          type: string
+          example: "5219981234567"
+        chatId:
+          type: string
+          example: "5219981234567@c.us"
+        template:
+          type: string
+          nullable: true
+          example: ticket_compra
+        resolvedScope:
+          type: string
+          nullable: true
+          example: project
+        renderedMessage:
+          type: string
+        attachmentsCount:
+          type: integer
+          example: 0
+        sentAt:
+          type: string
+          format: date-time
+    SendBulkRequest:
+      type: object
+      required: [recipients]
+      properties:
+        project:
+          type: string
+          example: mi-negocio
+        tenantId:
+          type: string
+          nullable: true
+        template:
+          type: string
+          nullable: true
+          example: recordatorio_cuentas
+        message:
+          type: string
+          nullable: true
+        sessionId:
+          type: string
+          nullable: true
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [to]
+            properties:
+              to:
+                type: string
+                example: "9981234567"
+              variables:
+                type: object
+              template:
+                type: string
+              message:
+                type: string
+              tenantId:
+                type: string
+              idempotencyKey:
+                type: string
+              metadata:
+                type: object
+    SessionStatus:
+      type: object
+      properties:
+        sessionId:
+          type: string
+          example: default
+        label:
+          type: string
+          example: Sesión Principal
+        transport:
+          type: string
+          enum: [whatsapp, mock]
+        connected:
+          type: boolean
+        status:
+          type: string
+          enum: [idle, initializing, qr, authenticated, ready, disconnected, auth_failure, error]
+        phone:
+          type: string
+          nullable: true
+          example: "5215551234567"
+        pushname:
+          type: string
+          nullable: true
+          example: Mi Negocio
+        hasQr:
+          type: boolean
+        queueSize:
+          type: integer
+        lastError:
+          type: string
+          nullable: true
+        readyAt:
+          type: string
+          format: date-time
+          nullable: true
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Estado general del servicio
+      description: Verifica que el servidor esté activo y devuelve un resumen de las sesiones de WhatsApp y sus colas.
+      responses:
+        '200':
+          description: Servicio operativo
+          content:
+            application/json:
+              example:
+                ok: true
+                service: whatsapp-bot-api
+                version: 1.0.0
+                transport: whatsapp
+                uptimeSeconds: 120
+                sessions:
+                  - sessionId: default
+                    status: ready
+                    connected: true
+                    queueSize: 0
+  /api/v1/messages/send:
+    post:
+      tags: [Messages]
+      summary: Enviar mensaje de WhatsApp (plantilla, texto libre y/o adjuntos)
+      description: >
+        Endpoint principal para consumir desde tus sistemas Laravel/PHP o Node.js.
+        Soporta plantillas personalizables por proyecto/tenant, adjuntos en Base64 o URL,
+        envío asíncrono no bloqueante (`async: true`) y protección contra duplicados (`idempotencyKey`).
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+            examples:
+              conPlantilla:
+                summary: Envío usando plantilla del proyecto
+                value:
+                  to: "9981234567"
+                  template: ticket_compra
+                  variables:
+                    sucursal: Sucursal Centro
+                    cliente: Ana Torres
+                    folio: TKT-004821
+                    fecha: "02/12/2026 11:15"
+                    total: 489.0
+                    url_facturacion: https://ejemplo.com/facturar/TKT-004821
+                  idempotencyKey: ticket-TKT-004821
+              conPdfBase64:
+                summary: Plantilla + PDF en Base64 (CFDI / Estado de cuenta)
+                value:
+                  to: "5551234567"
+                  template: estado_cuenta
+                  variables:
+                    cliente_nombre: Empresa Ejemplo S.A.
+                    periodo: Noviembre 2026
+                    saldo_total: 34250.75
+                  media:
+                    base64: JVBERi0xLjQK...
+                    mimetype: application/pdf
+                    filename: estado-cuenta-nov.pdf
+              textoLibre:
+                summary: Mensaje de texto libre
+                value:
+                  to: "9981234567"
+                  message: "Hola *Ana*, tu pedido ya salió a reparto."
+      responses:
+        '200':
+          description: Mensaje enviado de forma síncrona
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SendMessageResponse'
+        '202':
+          description: "Mensaje encolado en modo asíncrono (`async: true`)"
+          content:
+            application/json:
+              example:
+                success: true
+                queued: true
+                jobId: msg_a1b2c3d4e5f60718
+                status: queued
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '422':
+          description: El teléfono no está registrado en WhatsApp
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                error: "El número '9980000000' no está registrado en WhatsApp."
+                code: NUMBER_NOT_REGISTERED
+        '429':
+          $ref: '#/components/responses/RateLimitError'
+        '503':
+          $ref: '#/components/responses/NotConnectedError'
+  /api/v1/messages/send-bulk:
+    post:
+      tags: [Messages]
+      summary: Encolar envío masivo con pausas anti-baneo
+      description: Encola hasta 500 destinatarios en la cola secuencial del bot y devuelve un `batchId` consultable.
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendBulkRequest'
+      responses:
+        '202':
+          description: Lote encolado correctamente
+          content:
+            application/json:
+              example:
+                success: true
+                batch:
+                  batchId: batch_1a2b3c4d5e6f
+                  total: 2
+                  queued: 2
+                  sent: 0
+                  failed: 0
+                  status: processing
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '503':
+          $ref: '#/components/responses/NotConnectedError'
+  /api/v1/messages/batches/{batchId}:
+    get:
+      tags: [Messages]
+      summary: Consultar progreso de un envío masivo
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: batchId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Contadores y estado actual del lote
+        '404':
+          description: Lote no encontrado
+  /api/v1/messages/check-number:
+    post:
+      tags: [Messages]
+      summary: Verificar si un teléfono tiene cuenta activa en WhatsApp
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone:
+                  type: string
+                  example: "9981234567"
+                project:
+                  type: string
+                  example: mi-negocio
+                sessionId:
+                  type: string
+                  example: default
+      responses:
+        '200':
+          description: Resultado de verificación
+          content:
+            application/json:
+              example:
+                success: true
+                sessionId: default
+                registered: true
+                chatId: 5219981234567@c.us
+                normalizedNumber: "5219981234567"
+        '503':
+          $ref: '#/components/responses/NotConnectedError'
+  /api/v1/messages/logs:
+    get:
+      tags: [Messages]
+      summary: Consultar historial de envíos
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: project
+          in: query
+          schema:
+            type: string
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [queued, processing, sent, failed]
+        - name: template
+          in: query
+          schema:
+            type: string
+        - name: to
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Historial paginado de envíos
+  /api/v1/messages/logs/{jobId}:
+    get:
+      tags: [Messages]
+      summary: Consultar detalle de un envío específico
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Registro individual del mensaje
+        '404':
+          description: Registro no encontrado
+  /api/v1/projects/{projectId}/templates:
+    get:
+      tags: [Templates]
+      summary: Listar plantillas de un proyecto (y sus heredadas globales)
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: mi-negocio
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+        - name: includeGlobal
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Lista de plantillas resueltas
+    post:
+      tags: [Templates]
+      summary: Crear una plantilla personalizada para un proyecto o tenant
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: mi-negocio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateInput'
+      responses:
+        '201':
+          description: Plantilla creada
+        '400':
+          $ref: '#/components/responses/ValidationError'
+  /api/v1/projects/{projectId}/templates/{slug}:
+    get:
+      tags: [Templates]
+      summary: Obtener una plantilla específica (resuelta en cascada)
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: mi-negocio
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+            example: aviso
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Plantilla encontrada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  template:
+                    $ref: '#/components/schemas/Template'
+        '404':
+          description: Plantilla no encontrada
+    put:
+      tags: [Templates]
+      summary: Crear o personalizar (upsert) una plantilla para el proyecto o tenant
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: mi-negocio
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+            example: ticket_compra
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateInput'
+      responses:
+        '200':
+          description: Plantilla guardada
+        '400':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Templates]
+      summary: Eliminar personalización de plantilla (restaura plantilla base si existe)
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tenantId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Plantilla eliminada
+  /api/v1/projects/{projectId}/templates/{slug}/preview:
+    post:
+      tags: [Templates]
+      summary: Vista previa de plantilla sin enviar WhatsApp
+      description: Renderiza la plantilla con variables de ejemplo y el branding del proyecto, sin despachar ningún mensaje real.
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: mi-negocio
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+            example: aviso
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tenantId:
+                  type: string
+                  nullable: true
+                bodyOverride:
+                  type: string
+                  nullable: true
+                variables:
+                  type: object
+                  example:
+                    cliente:
+                      nombre: Carlos Ramírez
+                      saldo: 1200
+      responses:
+        '200':
+          description: Texto final renderizado y variables detectadas
+          content:
+            application/json:
+              example:
+                success: true
+                resolvedScope: project
+                renderedText: "💳 *Recordatorio de Pago* — Mi Negocio\n\nHola *Carlos Ramírez*, te recordamos que tienes un saldo pendiente."
+                missingVariables: []
+                detectedVariables: [cliente.nombre, cliente.saldo]
+  /api/v1/projects/{projectId}/templates/{slug}/clone:
+    post:
+      tags: [Templates]
+      summary: Clonar una plantilla base o de otro proyecto para personalizarla
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sourceProjectId:
+                  type: string
+                  default: _global
+                targetTenantId:
+                  type: string
+                  nullable: true
+      responses:
+        '201':
+          description: Copia creada en el proyecto destino
+  /api/v1/projects:
+    get:
+      tags: [Projects]
+      summary: Listar proyectos registrados
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: revealKeys
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Si es true incluye la apiKey completa de cada proyecto
+      responses:
+        '200':
+          description: Lista de proyectos
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+    post:
+      tags: [Projects]
+      summary: Registrar un nuevo proyecto y generar su X-API-Key
+      security:
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectInput'
+      responses:
+        '201':
+          description: Proyecto creado con su apiKey en texto claro
+        '409':
+          description: Ya existe un proyecto con ese slug
+  /api/v1/projects/{projectId}:
+    get:
+      tags: [Projects]
+      summary: Obtener detalle de un proyecto
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: mi-negocio
+      responses:
+        '200':
+          description: Detalle y conteo de plantillas del proyecto
+    put:
+      tags: [Projects]
+      summary: Actualizar configuración, firma y branding del proyecto
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectInput'
+      responses:
+        '200':
+          description: Proyecto actualizado
+    delete:
+      tags: [Projects]
+      summary: Eliminar un proyecto y sus plantillas propias
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Proyecto eliminado
+  /api/v1/projects/{projectId}/rotate-key:
+    post:
+      tags: [Projects]
+      summary: Regenerar la X-API-Key de un proyecto
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: projectId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Nueva clave generada (la anterior queda invalidada)
+  /api/v1/sessions:
+    get:
+      tags: [Sessions]
+      summary: Listar todas las sesiones de WhatsApp
+      security:
+        - AdminApiKey: []
+      responses:
+        '200':
+          description: Lista de sesiones activas/configuradas
+    post:
+      tags: [Sessions]
+      summary: Crear e inicializar una nueva sesión nombrada de WhatsApp
+      security:
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId]
+              properties:
+                sessionId:
+                  type: string
+                  example: cobranza
+                label:
+                  type: string
+                  example: Línea Cobranza
+                autoStart:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Sesión creada
+  /api/v1/sessions/{sessionId}/status:
+    get:
+      tags: [Sessions]
+      summary: Consultar estado de conexión de una sesión
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: default
+      responses:
+        '200':
+          description: Estado actual de la sesión
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionStatus'
+  /api/v1/sessions/{sessionId}/qr:
+    get:
+      tags: [Sessions]
+      summary: Obtener código QR actual (cadena cruda y Data URL PNG)
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: default
+      responses:
+        '200':
+          description: Información del QR o confirmación de que ya está conectado
+  /api/v1/sessions/{sessionId}/restart:
+    post:
+      tags: [Sessions]
+      summary: Reiniciar conexión de Chrome/WhatsApp para una sesión
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Sesión reiniciándose
+  /api/v1/sessions/{sessionId}/logout:
+    post:
+      tags: [Sessions]
+      summary: Desvincular teléfono y limpiar credenciales LocalAuth
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Sesión cerrada
+  /api/v1/sessions/{sessionId}/groups:
+    get:
+      tags: [Sessions]
+      summary: Listar grupos de WhatsApp (@g.us) de una sesión conectada
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: default
+      responses:
+        '200':
+          description: Lista de grupos disponibles con su ID @g.us
+        '503':
+          $ref: '#/components/responses/NotConnectedError'
+  /api/v1/sessions/{sessionId}/settings:
+    put:
+      tags: [Sessions]
+      summary: Configurar cupo diario, auto-reconexión y simulación de escritura de una línea
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: default
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label:
+                  type: string
+                dailyLimit:
+                  type: integer
+                  description: Máximo de mensajes por día (0 = sin límite)
+                  example: 300
+                autoReconnect:
+                  type: boolean
+                simulateTyping:
+                  type: boolean
+      responses:
+        '200':
+          description: Configuración de sesión actualizada
+  /api/v1/messages/queue:
+    get:
+      tags: [Messages]
+      summary: Listar mensajes pendientes en cola o programados para el futuro
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: project
+          in: query
+          schema:
+            type: string
+        - name: sessionId
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lista de envíos pendientes en cola persistente
+  /api/v1/messages/queue/{jobId}:
+    delete:
+      tags: [Messages]
+      summary: Cancelar un envío programado o pendiente antes de que salga
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Envío cancelado
+        '404':
+          description: Trabajo no encontrado en la cola
+  /api/v1/templates/export:
+    get:
+      tags: [Templates]
+      summary: Exportar plantillas en JSON portable (para respaldar o migrar a producción)
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: project
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Paquete JSON de plantillas
+  /api/v1/templates/import:
+    post:
+      tags: [Templates]
+      summary: Importar un paquete JSON de plantillas
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [templates]
+              properties:
+                overwrite:
+                  type: boolean
+                  default: true
+                templates:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '200':
+          description: Resumen de plantillas creadas, actualizadas y omitidas
+  /api/v1/optouts:
+    get:
+      tags: [Automation]
+      summary: Listar números en lista de exclusión (opt-out / no molestar)
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: project
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Lista de números excluidos
+    post:
+      tags: [Automation]
+      summary: Agregar un número a la lista de exclusión
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone:
+                  type: string
+                  example: "9981234567"
+                project:
+                  type: string
+                  example: _global
+                reason:
+                  type: string
+                  example: Solicitó baja telefónica
+      responses:
+        '201':
+          description: Número agregado a la lista de exclusión
+  /api/v1/optouts/{phoneOrId}:
+    delete:
+      tags: [Automation]
+      summary: Reactivar un número eliminándolo de la lista de exclusión
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: phoneOrId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Número reactivado
+  /api/v1/auto-replies:
+    get:
+      tags: [Automation]
+      summary: Listar reglas de respuesta automática por palabra clave o fuera de horario
+      security:
+        - AdminApiKey: []
+      responses:
+        '200':
+          description: Lista de reglas
+    post:
+      tags: [Automation]
+      summary: Crear una regla de respuesta automática
+      security:
+        - AdminApiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, replyText]
+              properties:
+                name:
+                  type: string
+                  example: Consulta de horarios
+                sessionId:
+                  type: string
+                  default: "*"
+                matchType:
+                  type: string
+                  enum: [exact, contains, startsWith, regex, outside_hours]
+                  default: contains
+                keywords:
+                  type: array
+                  items:
+                    type: string
+                  example: [horario, direccion, ubicacion]
+                replyText:
+                  type: string
+                  example: "Atendemos de lunes a sábado de 8:00 a 20:00."
+                cooldownMinutes:
+                  type: integer
+                  default: 15
+                active:
+                  type: boolean
+                  default: true
+      responses:
+        '201':
+          description: Regla creada
+  /api/v1/auto-replies/{id}:
+    put:
+      tags: [Automation]
+      summary: Actualizar una regla de respuesta automática
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Regla actualizada
+    delete:
+      tags: [Automation]
+      summary: Eliminar una regla de respuesta automática
+      security:
+        - AdminApiKey: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Regla eliminada
+  /api/v1/metrics:
+    get:
+      tags: [Automation]
+      summary: Métricas en tiempo real (enviados hoy, entregados/leídos, errores, cola y cupo por sesión)
+      security:
+        - ProjectApiKey: []
+        - AdminApiKey: []
+      parameters:
+        - name: project
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Resumen de métricas operativas

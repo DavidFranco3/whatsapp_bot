@@ -1,0 +1,36 @@
+$kind: http-request
+name: 'Send Template Message'
+order: 5000
+url: '{{baseUrl}}/api/v1/messages/send'
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: X-API-Key
+    value: '{{projectApiKey}}'
+body:
+  type: json
+  content: |-
+    {
+      "to": "{{testPhone}}",
+      "template": "aviso_personalizado_postman",
+      "variables": {
+        "nombre": "Ana Torres",
+        "folio": "PED-901",
+        "total": 1499.5
+      }
+    }
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('HTTP 200 OK al enviar mensaje', () => {
+        pm.response.to.have.status(200);
+      });
+      pm.test('Normaliza número MX y devuelve messageId', () => {
+        const body = pm.response.json();
+        pm.expect(body.success).to.eql(true);
+        pm.expect(body.status).to.eql('sent');
+        pm.expect(body.chatId).to.match(/^521.*@c\.us$/);
+        pm.expect(body.messageId).to.be.a('string').and.not.be.empty;
+      });

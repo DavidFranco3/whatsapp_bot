@@ -1,0 +1,20 @@
+$kind: http-request
+name: 'List WhatsApp Groups'
+order: 6500
+url: '{{baseUrl}}/api/v1/sessions/default/groups'
+method: GET
+headers:
+  - key: X-API-Key
+    value: '{{projectApiKey}}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('HTTP 200 OK al listar grupos', () => {
+        pm.response.to.have.status(200);
+      });
+      pm.test('Devuelve arreglo de grupos @g.us', () => {
+        const body = pm.response.json();
+        pm.expect(body.success).to.eql(true);
+        pm.expect(body.groups).to.be.an('array');
+      });

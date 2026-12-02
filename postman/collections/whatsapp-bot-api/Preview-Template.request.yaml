@@ -1,0 +1,35 @@
+$kind: http-request
+name: 'Preview Project Template'
+order: 4000
+url: '{{baseUrl}}/api/v1/projects/{{projectSlug}}/templates/aviso_personalizado_postman/preview'
+method: POST
+headers:
+  - key: Content-Type
+    value: application/json
+  - key: X-API-Key
+    value: '{{projectApiKey}}'
+body:
+  type: json
+  content: |-
+    {
+      "variables": {
+        "nombre": "Ana Torres",
+        "folio": "PED-901",
+        "total": 1499.5
+      }
+    }
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('HTTP 200 OK en vista previa', () => {
+        pm.response.to.have.status(200);
+      });
+      pm.test('Renderiza moneda MXN y branding del proyecto', () => {
+        const body = pm.response.json();
+        pm.expect(body.success).to.eql(true);
+        pm.expect(body.resolvedScope).to.eql('project');
+        pm.expect(body.renderedText).to.include('Ana Torres');
+        pm.expect(body.renderedText).to.include('1,499.50');
+        pm.expect(body.renderedText).to.include('Mi Negocio');
+      });

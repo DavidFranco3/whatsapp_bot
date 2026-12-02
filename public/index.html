@@ -1,0 +1,776 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mensajes de WhatsApp — Panel de Control</title>
+    <link rel="stylesheet" href="/panel/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark" aria-hidden="true">WA</div>
+        <div>
+          <h1 class="brand-title">Mensajes de WhatsApp</h1>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Menú principal">
+        <button class="tab active" data-tab="templates" role="tab" aria-selected="true">
+          Plantillas
+        </button>
+        <button class="tab" data-tab="tester" role="tab" aria-selected="false">
+          Enviar mensaje
+        </button>
+        <button class="tab" data-tab="logs" role="tab" aria-selected="false">
+          Historial
+        </button>
+        <button class="tab" data-tab="automation" role="tab" aria-selected="false">
+          Automatización
+        </button>
+        <button class="tab" data-tab="projects" role="tab" aria-selected="false">
+          Negocios
+        </button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button
+          id="globalSessionPill"
+          class="status-pill status-idle"
+          type="button"
+          title="Ver código QR o estado de tu WhatsApp"
+        >
+          <span class="dot"></span>
+          <span id="globalSessionText">Verificando...</span>
+        </button>
+        <button id="btnThemeToggle" class="btn btn-ghost btn-sm" type="button" title="Cambiar tema">
+          Claro
+        </button>
+        <button id="btnAdminKey" class="btn btn-ghost btn-sm" type="button" title="Clave de acceso">
+          Acceso
+        </button>
+      </div>
+    </header>
+
+    <!-- Aviso superior solo si WhatsApp aún no está conectado -->
+    <div id="qrBanner" class="connect-banner hidden" role="region" aria-label="Aviso de conexión">
+      <div class="connect-banner-inner">
+        <span>
+          <strong>WhatsApp sin vincular:</strong> escanea el código QR con tu celular para poder enviar mensajes.
+        </span>
+        <button id="btnBannerGoQr" class="btn btn-primary btn-sm" type="button">
+          Escanear código QR
+        </button>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <!-- Barra compacta de métricas operativas -->
+      <section class="metrics-strip" aria-label="Resumen de hoy">
+        <div class="metric-tile">
+          <span class="metric-label">Enviados hoy</span>
+          <strong id="metricSentToday" class="metric-val">0</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Entregados / Leídos</span>
+          <strong id="metricAckToday" class="metric-val">0 / 0</strong>
+        </div>
+        <div class="metric-tile clickable" id="tileQueueShortcut" title="Ver mensajes en cola y programados">
+          <span class="metric-label">En cola / Programados</span>
+          <strong id="metricQueue" class="metric-val">0</strong>
+        </div>
+        <div class="metric-tile">
+          <span class="metric-label">Con error hoy</span>
+          <strong id="metricFailedToday" class="metric-val">0</strong>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 1: PLANTILLAS ==================== -->
+      <section id="tab-templates" class="tab-panel active">
+        <div class="workbench">
+          <!-- Columna 1: Selector de negocio y lista limpia -->
+          <aside class="panel-card rail">
+            <div class="card-head compact">
+              <h2>Negocio</h2>
+              <button id="btnNewTemplate" class="btn btn-primary btn-xs" type="button">
+                + Nueva
+              </button>
+            </div>
+
+            <div class="stack-xs">
+              <select id="tplProjectSelect" aria-label="Seleccionar negocio"></select>
+              <input id="tplSearchInput" type="search" placeholder="Buscar plantilla..." aria-label="Buscar plantilla" />
+            </div>
+
+            <div id="tplList" class="template-list" aria-label="Lista de plantillas"></div>
+
+            <details class="subtle-details">
+              <summary>Versión por sucursal / empresa</summary>
+              <div class="stack-xs details-body">
+                <p class="helper-text">
+                  Opcional si manejas varias sucursales con textos diferentes.
+                </p>
+                <div class="inline-group">
+                  <input id="tplTenantInput" type="text" placeholder="Ej. sucursal-norte" />
+                  <button id="btnApplyTenant" class="btn btn-secondary btn-xs" type="button">Usar</button>
+                </div>
+                <button id="btnClearTenant" class="btn btn-ghost btn-xs hidden" type="button">
+                  Volver a versión general
+                </button>
+              </div>
+            </details>
+
+            <details class="subtle-details">
+              <summary>Exportar / Importar respaldo</summary>
+              <div class="stack-xs details-body">
+                <button id="btnExportTemplates" class="btn btn-secondary btn-xs" type="button">
+                  Descargar plantillas (.json)
+                </button>
+                <label class="btn btn-ghost btn-xs file-trigger" style="justify-content:center;">
+                  Importar archivo (.json)
+                  <input id="importTemplatesInput" type="file" accept=".json,application/json" hidden />
+                </label>
+              </div>
+            </details>
+          </aside>
+
+          <!-- Columna 2: Editor visual limpio con fichas de colores -->
+          <section class="panel-card editor-col">
+            <div class="editor-top">
+              <div class="editor-title-wrap">
+                <input
+                  id="tplName"
+                  class="title-input"
+                  type="text"
+                  placeholder="Nombre de la plantilla..."
+                  aria-label="Nombre de la plantilla"
+                />
+                <input
+                  id="tplDescription"
+                  class="subtitle-input"
+                  type="text"
+                  placeholder="Nota breve: cuándo se envía este mensaje (opcional)"
+                  aria-label="Descripción breve"
+                />
+              </div>
+              <div class="btn-row">
+                <button id="btnRestoreDefault" class="btn btn-ghost btn-sm hidden" type="button" title="Volver al texto base">
+                  Restaurar
+                </button>
+                <button id="btnDeleteTemplate" class="btn btn-danger-ghost btn-sm hidden" type="button">
+                  Eliminar
+                </button>
+                <button id="btnSaveTemplate" class="btn btn-primary" type="button">
+                  Guardar cambios
+                </button>
+              </div>
+            </div>
+
+            <div id="newTemplateStarters" class="starter-box hidden">
+              <span class="starter-label">Elige una base rápida para empezar:</span>
+              <div class="chip-bar">
+                <button type="button" class="chip" data-starter="cobranza">💰 Recordatorio de pago</button>
+                <button type="button" class="chip" data-starter="documento">🧾 Envío de factura</button>
+                <button type="button" class="chip" data-starter="aviso">✅ Aviso o confirmación</button>
+                <button type="button" class="chip" data-starter="blanco">📄 En blanco</button>
+              </div>
+            </div>
+
+            <div class="composer-shell">
+              <div class="composer-toolbar">
+                <div class="format-group" aria-label="Formato de texto">
+                  <button type="button" class="fmt-btn" data-wrap="*" title="Negrita"><strong>B</strong></button>
+                  <button type="button" class="fmt-btn" data-wrap="_" title="Cursiva"><em>I</em></button>
+                  <button type="button" class="fmt-btn" data-wrap="~" title="Tachado"><del>S</del></button>
+                  <span class="toolbar-sep" aria-hidden="true"></span>
+                  <button type="button" class="fmt-btn" data-emoji="👋 " title="Saludo">👋</button>
+                  <button type="button" class="fmt-btn" data-emoji="✅ " title="Confirmación">✅</button>
+                  <button type="button" class="fmt-btn" data-emoji="⚠️ " title="Advertencia">⚠️</button>
+                  <button type="button" class="fmt-btn" data-emoji="🧾 " title="Ticket/Factura">🧾</button>
+                  <button type="button" class="fmt-btn" data-emoji="📄 " title="Documento">📄</button>
+                  <button type="button" class="fmt-btn" data-emoji="💰 " title="Pago">💰</button>
+                  <button type="button" class="fmt-btn" data-emoji="🔗 " title="Enlace">🔗</button>
+                </div>
+
+                <button id="btnToggleCodeMode" class="btn btn-ghost btn-xs" type="button">
+                  Ver código
+                </button>
+              </div>
+
+              <div
+                id="visualComposer"
+                class="visual-composer"
+                contenteditable="true"
+                spellcheck="true"
+                role="textbox"
+                aria-multiline="true"
+                aria-label="Texto del mensaje"
+              ></div>
+
+              <textarea
+                id="tplBody"
+                class="code-composer mono hidden"
+                rows="10"
+                placeholder="Modo código (Handlebars)..."
+              ></textarea>
+
+              <div class="composer-footer">
+                <div class="insert-row">
+                  <span class="insert-label">Insertar dato:</span>
+                  <div id="contextualChips" class="chip-bar"></div>
+                  <select id="moreVarsSelect" class="more-vars-select" aria-label="Insertar otro dato">
+                    <option value="">+ Más datos...</option>
+                    <option value="nombre">👤 Nombre</option>
+                    <option value="folio">🧾 Folio</option>
+                    <option value="currency:total">💰 Total ($)</option>
+                    <option value="currency:monto">💰 Monto ($)</option>
+                    <option value="fecha">📅 Fecha</option>
+                    <option value="url">🔗 Enlace</option>
+                    <option value="codigo">🔐 Código</option>
+                    <option value="email">✉️ Correo</option>
+                    <option value="project.branding.companyName">🏢 Nombre de tu negocio</option>
+                    <option value="project.branding.signature">✍️ Tu firma</option>
+                    <option value="project.branding.footer">📌 Pie de mensaje</option>
+                    <option value="__custom__">✨ Crear dato nuevo...</option>
+                  </select>
+                </div>
+
+                <!-- Adjunto fijo opcional por plantilla -->
+                <div class="fixed-attach-row">
+                  <span class="insert-label">Adjunto fijo:</span>
+                  <div id="tplAttachmentsList" class="chip-bar"></div>
+                  <label class="btn btn-ghost btn-xs file-trigger">
+                    + Adjuntar PDF / imagen fija
+                    <input id="tplAttachInput" type="file" accept=".pdf,image/*,.xml,.doc,.docx" hidden />
+                  </label>
+                </div>
+
+                <p id="editorScopeHint" class="composer-hint">
+                  Las fichas de color se reemplazan solas con los datos reales de cada cliente.
+                </p>
+              </div>
+            </div>
+
+            <details class="dev-details">
+              <summary>Opciones para desarrolladores (API, slug y cURL)</summary>
+              <div class="details-body stack-md">
+                <div class="form-grid">
+                  <label class="field">
+                    <span>Identificador API (slug)</span>
+                    <input id="tplSlug" type="text" class="mono" placeholder="recordatorio_pago" />
+                  </label>
+                  <label class="field">
+                    <span>Categoría</span>
+                    <select id="tplCategory">
+                      <option value="general">General</option>
+                      <option value="cobranza">Cobranza</option>
+                      <option value="facturacion">Facturación</option>
+                      <option value="alertas">Alertas</option>
+                      <option value="operacion">Operación</option>
+                      <option value="seguridad">Seguridad</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Estado</span>
+                    <select id="tplActive">
+                      <option value="true">Activa</option>
+                      <option value="false">Desactivada</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span>Variables obligatorias</span>
+                    <input id="tplRequiredVars" type="text" class="mono" placeholder="nombre, folio" />
+                  </label>
+                </div>
+
+                <label class="field">
+                  <span>Datos de ejemplo (JSON)</span>
+                  <textarea id="tplSampleData" rows="4" class="mono"></textarea>
+                </label>
+
+                <div class="snippet-box">
+                  <div class="label-row">
+                    <span>Llamada API (cURL)</span>
+                    <div class="btn-row">
+                      <a href="/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-xs" style="text-decoration:none;">Docs (Scalar)</a>
+                      <a href="/swagger" target="_blank" rel="noopener" class="btn btn-ghost btn-xs" style="text-decoration:none;">Swagger</a>
+                      <button id="btnCopyCurl" class="btn btn-ghost btn-xs" type="button">Copiar</button>
+                    </div>
+                  </div>
+                  <pre id="curlSnippet" class="mono"></pre>
+                </div>
+              </div>
+            </details>
+          </section>
+
+          <!-- Columna 3: Teléfono WhatsApp en vivo + prueba rápida -->
+          <aside class="panel-card preview-col">
+            <div class="card-head compact">
+              <h2>Así llega al cliente</h2>
+            </div>
+
+            <div class="phone-frame">
+              <div class="phone-header">
+                <div class="avatar" id="previewAvatar">WA</div>
+                <div>
+                  <div id="previewSenderName" class="phone-title">Mi Negocio</div>
+                  <div class="phone-sub">en línea</div>
+                </div>
+              </div>
+              <div class="phone-chat">
+                <div class="wa-bubble">
+                  <div id="previewFixedAttach" class="wa-attachment hidden"></div>
+                  <div id="previewBubbleContent" class="wa-text">
+                    Selecciona una plantilla para ver cómo se verá.
+                  </div>
+                  <div class="wa-meta">
+                    <span id="previewTime">11:00</span>
+                    <span class="wa-checks">✓✓</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="previewAlerts" class="preview-alerts"></div>
+
+            <details id="sampleFieldsDetails" class="side-accordion">
+              <summary>✏️ Cambiar datos de ejemplo</summary>
+              <div id="friendlySampleFields" class="sample-fields-stack"></div>
+            </details>
+
+            <form id="quickTestForm" class="quick-send-box">
+              <label class="quick-send-label" for="quickTestPhone">Probar en tu WhatsApp</label>
+              <div class="inline-group">
+                <input id="quickTestPhone" type="text" placeholder="Tu número (10 dígitos)" required />
+                <button id="btnQuickSend" class="btn btn-primary btn-sm" type="submit">Enviar</button>
+              </div>
+            </form>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: ENVIAR MENSAJE (CON GRUPOS Y PROGRAMACIÓN) ==================== -->
+      <section id="tab-tester" class="tab-panel">
+        <div class="two-col">
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h2>Enviar un mensaje de WhatsApp</h2>
+                <p class="muted-text">Envía al instante o prográmalo para un cliente o grupo de WhatsApp.</p>
+              </div>
+            </div>
+
+            <form id="testSendForm" class="stack-md">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Negocio</span>
+                  <select id="testProject"></select>
+                </label>
+                <label class="field">
+                  <span>Plantilla</span>
+                  <select id="testTemplate"></select>
+                </label>
+              </div>
+
+              <div class="field">
+                <div class="label-row">
+                  <span>Teléfono o grupo destino</span>
+                  <button id="btnPickGroup" class="btn btn-ghost btn-xs" type="button">
+                    👥 Elegir grupo de WhatsApp
+                  </button>
+                </div>
+                <input id="testTo" type="text" placeholder="Ej. 998 123 4567 o elige un grupo" required />
+                <div id="groupsPickerBox" class="groups-picker hidden"></div>
+              </div>
+
+              <div id="testDynamicVarsWrap" class="sample-panel hidden">
+                <strong>Datos del mensaje</strong>
+                <div id="testDynamicVars" class="sample-fields-grid"></div>
+              </div>
+
+              <label id="testRawMessageWrap" class="field">
+                <span>Mensaje</span>
+                <textarea id="testRawMessage" rows="4" placeholder="Escribe aquí tu mensaje..."></textarea>
+              </label>
+
+              <div class="attach-box">
+                <div class="label-row">
+                  <span>Adjuntar archivo adicional (opcional: PDF, imagen, XML)</span>
+                  <button id="btnClearAttachment" class="btn btn-ghost btn-xs hidden" type="button">Quitar</button>
+                </div>
+                <div class="attach-controls">
+                  <label class="btn btn-secondary btn-sm file-trigger">
+                    Subir archivo
+                    <input id="testFileInput" type="file" accept=".pdf,.xml,image/*,.doc,.docx,.xls,.xlsx" hidden />
+                  </label>
+                  <span id="testFileLabel" class="muted-text">Ningún archivo</span>
+                </div>
+                <details class="subtle-details compact">
+                  <summary>O pegar un enlace de archivo</summary>
+                  <div class="details-body">
+                    <input id="testMediaUrl" type="url" placeholder="https://ejemplo.mx/factura.pdf" />
+                  </div>
+                </details>
+              </div>
+
+              <!-- Programación amigable -->
+              <div class="attach-box">
+                <label class="checkbox-inline" style="color:var(--ink);font-weight:600;">
+                  <input id="testScheduleToggle" type="checkbox" />
+                  <span>🕐 Programar para otra fecha u hora</span>
+                </label>
+                <div id="testScheduleWrap" class="hidden">
+                  <input id="testSendAt" type="datetime-local" />
+                </div>
+              </div>
+
+              <button id="btnSubmitSend" class="btn btn-primary" type="submit">
+                Enviar por WhatsApp
+              </button>
+            </form>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-head compact">
+              <h2>Vista previa</h2>
+            </div>
+
+            <div class="phone-frame">
+              <div class="phone-header">
+                <div class="avatar">WA</div>
+                <div>
+                  <div id="sendPreviewTo" class="phone-title">Destinatario</div>
+                  <div class="phone-sub">antes de enviar</div>
+                </div>
+              </div>
+              <div class="phone-chat">
+                <div class="wa-bubble">
+                  <div id="sendPreviewFile" class="wa-attachment hidden"></div>
+                  <div id="sendPreviewText" class="wa-text">
+                    Elige una plantilla o escribe un mensaje a la izquierda.
+                  </div>
+                  <div class="wa-meta">
+                    <span>Ahora</span>
+                    <span class="wa-checks">✓✓</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="sendResultCard" class="result-card hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: HISTORIAL + COLA PROGRAMADA ==================== -->
+      <section id="tab-logs" class="tab-panel">
+        <div class="panel-card">
+          <div class="card-head">
+            <div>
+              <h2>Historial y Programados</h2>
+              <p class="muted-text">Consulta entregas, palomitas de lectura (✓✓) y envíos programados.</p>
+            </div>
+            <div class="btn-row">
+              <div class="segmented">
+                <button id="btnViewLogsHistory" class="seg-btn active" type="button">Historial</button>
+                <button id="btnViewLogsQueue" class="seg-btn" type="button">En cola / Programados</button>
+              </div>
+              <select id="logsProjectFilter" style="width:auto;">
+                <option value="">Todos los negocios</option>
+              </select>
+              <select id="logsStatusFilter" style="width:auto;">
+                <option value="">Todos los estados</option>
+                <option value="sent">Enviados</option>
+                <option value="scheduled">Programados</option>
+                <option value="queued">En cola</option>
+                <option value="failed">Con error</option>
+                <option value="cancelled">Cancelados</option>
+              </select>
+              <button id="btnReloadLogs" class="btn btn-secondary btn-sm" type="button">Actualizar</button>
+            </div>
+          </div>
+
+          <!-- Tabla Historial -->
+          <div id="logsHistoryWrap" class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Negocio</th>
+                  <th>Destino</th>
+                  <th>Plantilla</th>
+                  <th>Estado / Lectura</th>
+                  <th>Mensaje</th>
+                </tr>
+              </thead>
+              <tbody id="logsTableBody"></tbody>
+            </table>
+          </div>
+
+          <!-- Tabla Cola / Programados -->
+          <div id="logsQueueWrap" class="table-wrap hidden">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Programado para</th>
+                  <th>Negocio</th>
+                  <th>Destino</th>
+                  <th>Mensaje</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="queueTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: AUTOMATIZACIÓN (RESPUESTAS + OPT-OUT) ==================== -->
+      <section id="tab-automation" class="tab-panel">
+        <div class="two-col">
+          <!-- Respuestas automáticas -->
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h2>Respuestas automáticas</h2>
+                <p class="muted-text">Responde automáticamente cuando un cliente escribe ciertas palabras o fuera de horario.</p>
+              </div>
+            </div>
+
+            <form id="autoReplyForm" class="stack-sm" style="margin-bottom:16px;">
+              <div class="form-grid">
+                <label class="field">
+                  <span>Nombre de la regla</span>
+                  <input id="arName" type="text" placeholder="Ej. Horario de atención" required />
+                </label>
+                <label class="field">
+                  <span>¿Cuándo responder?</span>
+                  <select id="arMatchType">
+                    <option value="contains">Si el mensaje contiene palabras...</option>
+                    <option value="exact">Si escribe exactamente...</option>
+                    <option value="outside_hours">Si escribe fuera de horario laboral</option>
+                  </select>
+                </label>
+              </div>
+
+              <label id="arKeywordsWrap" class="field">
+                <span>Palabras clave (separadas por coma)</span>
+                <input id="arKeywords" type="text" placeholder="Ej. horario, direccion, ubicacion, precio" />
+              </label>
+
+              <label class="field">
+                <span>Respuesta automática</span>
+                <textarea id="arReplyText" rows="3" placeholder="Hola 👋 Nuestro horario es de lunes a sábado de 8:00 a 20:00..." required></textarea>
+              </label>
+
+              <div class="btn-row">
+                <button class="btn btn-primary btn-sm" type="submit">Agregar regla</button>
+              </div>
+            </form>
+
+            <div id="autoRepliesList" class="stack-sm"></div>
+          </div>
+
+          <!-- Lista de exclusión (Opt-out / No molestar) -->
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h2>Lista de exclusión (No molestar)</h2>
+                <p class="muted-text">
+                  Números que respondieron <strong>BAJA / STOP</strong> o que bloqueaste manualmente para no recibir avisos.
+                </p>
+              </div>
+            </div>
+
+            <form id="optOutForm" class="inline-group" style="margin-bottom:14px;">
+              <input id="optOutPhone" type="text" placeholder="Número (10 dígitos)" required />
+              <input id="optOutReason" type="text" placeholder="Motivo (opcional)" />
+              <button class="btn btn-secondary btn-sm" type="submit">Bloquear</button>
+            </form>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Teléfono</th>
+                    <th>Motivo</th>
+                    <th>Alcance</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="optOutsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 5: CONECTAR WHATSAPP (QR + ANTI-BANEO) ==================== -->
+      <section id="tab-sessions" class="tab-panel">
+        <div class="qr-guide panel-card">
+          <div>
+            <h2>Vincula tu WhatsApp en 3 pasos</h2>
+            <ol class="steps-list">
+              <li>Abre <strong>WhatsApp</strong> en tu celular.</li>
+              <li>Entra a <strong>Menú (⋮)</strong> o <strong>Configuración</strong> → <strong>Dispositivos vinculados</strong>.</li>
+              <li>Toca <strong>Vincular un dispositivo</strong> y escanea el código QR de abajo.</li>
+            </ol>
+          </div>
+          <button id="btnRefreshSessions" class="btn btn-secondary btn-sm" type="button">
+            Actualizar QR
+          </button>
+        </div>
+
+        <div id="sessionsGrid" class="sessions-grid"></div>
+
+        <details class="dev-details panel-card mt-md">
+          <summary>Agregar una segunda línea de WhatsApp (opcional)</summary>
+          <div class="details-body">
+            <p class="helper-text">
+              Útil si deseas que un negocio distinto envíe mensajes desde otro número telefónico.
+            </p>
+            <form id="newSessionForm" class="inline-group">
+              <input id="newSessionId" type="text" placeholder="Ej. cobranza" required />
+              <input id="newSessionLabel" type="text" placeholder="Nombre (ej. Línea de Cobranza)" />
+              <button class="btn btn-primary btn-sm" type="submit">Crear línea</button>
+            </form>
+          </div>
+        </details>
+      </section>
+
+      <!-- ==================== TAB 6: NEGOCIOS ==================== -->
+      <section id="tab-projects" class="tab-panel">
+        <div class="two-col">
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h2>Tus negocios</h2>
+                <p class="muted-text">Cambia la firma, horario laboral o consulta las claves API y secreto HMAC.</p>
+              </div>
+              <div class="btn-row">
+                <a href="/docs" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="text-decoration:none;">Docs API (/docs)</a>
+                <label class="checkbox-inline">
+                  <input id="toggleRevealKeys" type="checkbox" />
+                  <span>Mostrar claves</span>
+                </label>
+                <button id="btnReloadProjects" class="btn btn-ghost btn-sm" type="button">Actualizar</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Negocio</th>
+                    <th>Firma / Horario</th>
+                    <th>Claves API / HMAC</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="projectsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-head">
+              <h2 id="projectFormTitle">Agregar negocio</h2>
+              <button id="btnResetProjectForm" class="btn btn-ghost btn-sm hidden" type="button">
+                Nuevo
+              </button>
+            </div>
+            <form id="projectForm" class="stack-md">
+              <label class="field">
+                <span>Nombre del negocio</span>
+                <input id="projName" type="text" placeholder="Ej. Mi Ferretería" required />
+              </label>
+              <label class="field">
+                <span>Nombre comercial en los mensajes</span>
+                <input id="projCompanyName" type="text" placeholder="Ej. Ferretería El Sol" />
+              </label>
+              <label class="field">
+                <span>Firma al final de los mensajes</span>
+                <input id="projSignature" type="text" placeholder="Ej. Atención a Clientes" />
+              </label>
+              <label class="field">
+                <span>Pie de mensaje por defecto</span>
+                <input id="projFooter" type="text" placeholder="Ej. Si ya realizaste tu pago, haz caso omiso." />
+              </label>
+
+              <details class="subtle-details">
+                <summary>Horario laboral automático</summary>
+                <div class="details-body stack-sm">
+                  <label class="checkbox-inline" style="color:var(--ink);">
+                    <input id="projBhEnabled" type="checkbox" />
+                    <span>Retener envíos nocturnos y enviarlos al abrir horario</span>
+                  </label>
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Hora inicio</span>
+                      <input id="projBhStart" type="time" value="08:00" />
+                    </label>
+                    <label class="field">
+                      <span>Hora fin</span>
+                      <input id="projBhEnd" type="time" value="20:00" />
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <details class="subtle-details">
+                <summary>Opciones técnicas (slug, línea, webhook)</summary>
+                <div class="details-body stack-sm">
+                  <label class="field">
+                    <span>Identificador corto (slug)</span>
+                    <input id="projSlug" type="text" class="mono" placeholder="mi-ferreteria" required />
+                  </label>
+                  <div class="form-grid">
+                    <label class="field">
+                      <span>Sesión WhatsApp</span>
+                      <input id="projSessionId" type="text" value="default" />
+                    </label>
+                    <label class="field">
+                      <span>Código de país</span>
+                      <input id="projCountryCode" type="text" value="52" />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <span>Descripción</span>
+                    <input id="projDescription" type="text" placeholder="Uso interno" />
+                  </label>
+                  <label class="field">
+                    <span>Webhook de eventos (firmado HMAC)</span>
+                    <input id="projWebhookUrl" type="url" placeholder="https://tu-sistema.mx/api/whatsapp/webhook" />
+                  </label>
+                </div>
+              </details>
+
+              <button class="btn btn-primary" type="submit">Guardar negocio</button>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Modal de clave de acceso -->
+    <dialog id="adminKeyDialog" class="modal">
+      <form id="adminKeyForm" method="dialog" class="stack-md">
+        <h3>Clave de acceso del panel</h3>
+        <p class="muted-text">
+          Escribe tu clave <code>ADMIN_API_KEY</code> configurada en el servidor.
+        </p>
+        <label class="field">
+          <span>Clave</span>
+          <input id="adminKeyInput" type="password" autocomplete="off" required />
+        </label>
+        <div class="btn-row end">
+          <button id="btnCancelKey" class="btn btn-ghost" type="button">Cancelar</button>
+          <button class="btn btn-primary" type="submit">Entrar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script src="/panel/app.js" defer></script>
+  </body>
+</html>

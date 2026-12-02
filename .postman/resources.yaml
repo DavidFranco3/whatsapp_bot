@@ -1,0 +1,9 @@
+localResources:
+  specs:
+    - ../openapi.yaml
+  collections:
+    - ../postman/collections/whatsapp-bot-api
+  environments:
+    - ../postman/environments/local.environment.yaml
+workspace:
+  id: ''
